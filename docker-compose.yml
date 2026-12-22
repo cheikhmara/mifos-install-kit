@@ -1,0 +1,199 @@
+# Compose épinglé par digest = reproductibilité exacte (cf. versions.lock).
+# Secrets : lus depuis .env (généré par install.sh, jamais versionné).
+# IMPORTANT — name: mifos est OBLIGATOIRE : il fixe le nom du projet Compose
+# afin que (1) les conteneurs s'appellent mifos-<service>-1 comme le référencent
+# les datasources Grafana provisionnées (mifos-prometheus-1, mifos-loki-1) et
+# (2) le filtre Promtail com.docker.compose.project=mifos fonctionne.
+
+name: mifos
+
+volumes:
+  pg_data:
+  keycloak_data:
+  prom_data:
+  grafana_data:
+  loki_data:
+
+services:
+  mifos-db:
+    image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+    restart: always
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./config/postgresql/init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U root"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    mem_limit: 1G
+
+  mifos-app:
+    image: apache/fineract:latest@sha256:d5c512cfc6fe79e02e3a2ecce485a6a4c8ddf8fcebe4bbe4f43f750306764cb9
+    restart: always
+    environment:
+      # --- Hikari connection pool ---
+      FINERACT_HIKARI_DRIVER_SOURCE_CLASS_NAME: org.postgresql.Driver
+      FINERACT_HIKARI_JDBC_URL: jdbc:postgresql://mifos-db:5432/fineract_tenants
+      FINERACT_HIKARI_USERNAME: postgres
+      FINERACT_HIKARI_PASSWORD: ${PG_PASSWORD}
+      FINERACT_HIKARI_MINIMUM_IDLE: 3
+      FINERACT_HIKARI_MAXIMUM_POOL_SIZE: 10
+      FINERACT_HIKARI_CONNECTION_TIMEOUT: 20000
+      FINERACT_HIKARI_TEST_QUERY: SELECT 1
+      FINERACT_HIKARI_AUTO_COMMIT: "true"
+
+      # --- Base tenant par défaut ---
+      FINERACT_DEFAULT_TENANTDB_HOSTNAME: mifos-db
+      FINERACT_DEFAULT_TENANTDB_PORT: 5432
+      FINERACT_DEFAULT_TENANTDB_UID: postgres
+      FINERACT_DEFAULT_TENANTDB_PWD: ${PG_PASSWORD}
+      FINERACT_DEFAULT_TENANTDB_IDENTIFIER: default
+      FINERACT_DEFAULT_TENANTDB_NAME: fineract_default
+      FINERACT_DEFAULT_TENANTDB_DESCRIPTION: Default Tenant
+      FINERACT_DEFAULT_TENANTDB_CONN_PARAMS: ""
+      FINERACT_DEFAULT_TENANTDB_TIMEZONE: UTC
+
+      # --- Sécurité (Basic auth activée tant que Keycloak n'est pas branché) ---
+      FINERACT_SECURITY_BASICAUTH_ENABLED: "true"
+      FINERACT_SECURITY_OAUTH_ENABLED: "false"
+      FINERACT_INSECURE_HTTP_CLIENT: "true"
+      FINERACT_DEFAULT_MASTER_PASSWORD: ${FINERACT_MASTER_PASSWORD}
+
+      # --- Java/serveur : sans ces valeurs Fineract crash-loope (OOM) ---
+      JAVA_OPTS: "-Xms512m -Xmx1536m"
+      FINERACT_SERVER_PORT: "8080"
+      FINERACT_NODE_ID: "1"
+
+      # --- Actuator / métriques ---
+      FINERACT_MANAGEMENT_ENDPOINT_WEB_EXPOSURE_INCLUDE: health,info,prometheus
+      SPRING_PROFILES_ACTIVE: postgresql
+    depends_on:
+      mifos-db:
+        condition: service_healthy
+    mem_limit: 2g
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:latest@sha256:b0f60d489d51c5d113390bdf5461d4c06e6051be026c05549f2e1e10ec352bcc
+    command: start-dev
+    environment:
+      KEYCLOAK_ADMIN: ${KC_ADMIN}
+      KEYCLOAK_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+    ports:
+      - "8082:8080"
+    volumes:
+      - keycloak_data:/opt/keycloak/data
+    mem_limit: 768M
+    restart: always
+
+  prometheus:
+    image: prom/prometheus:latest@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e
+    ports:
+      - "9090:9090"
+    volumes:
+      - prom_data:/prometheus
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    mem_limit: 256M
+    restart: always
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:latest@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    restart: always
+    environment:
+      DATA_SOURCE_NAME: "postgresql://root:${PG_PASSWORD}@mifos-db:5432/fineract_default?sslmode=disable"
+    depends_on:
+      - mifos-db
+    mem_limit: 128M
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:latest@sha256:a29a3292b9b539cdc21fae4d7d143fa337341e5891fd619c328086850b85cfbc
+    restart: always
+    environment:
+      SCRAPE_URI: "http://mifos-proxy-1:80/nginx_status"
+    mem_limit: 64M
+
+  # NB : cAdvisor volontairement retiré (incompatible Docker 29 / overlayfs,
+  # erreur "read-write layer ID"). L'activité conteneur est vue via Loki.
+
+  loki:
+    image: grafana/loki:latest@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    restart: always
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./config/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    mem_limit: 512M
+
+  promtail:
+    image: grafana/promtail:latest@sha256:6cfa64ec432b24a912d640e2edb940eeae2666f61861a66c121d763dd7241381
+    restart: always
+    command: -config.file=/etc/promtail/promtail-config.yml
+    volumes:
+      - ./config/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    depends_on:
+      - loki
+    mem_limit: 256M
+
+  grafana:
+    image: grafana/grafana:latest@sha256:b28bae15e219c998fb0e0424ed724930cc61b1f61fb404d47c862f9a23f9e572
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    mem_limit: 256M
+    restart: always
+
+  mifos-web:
+    image: openmf/web-app:master@sha256:a4e8c9c739e216ad4e1ebbe2d4c97478028465cfa6a32722647279c7c4b5450d
+    restart: always
+    environment:
+      FINERACT_API_URLS: "https://${PUBLIC_URL}:8443"
+      FINERACT_API_URL: "https://${PUBLIC_URL}:8443"
+      FINERACT_API_PROVIDER: "/fineract-provider/api"
+      FINERACT_API_VERSION: "/v1"
+      FINERACT_API_ACTUATOR: "/fineract-provider"
+      FINERACT_PLATFORM_TENANT_IDENTIFIER: "default"
+      FINERACT_PLATFORM_TENANTS_IDENTIFIER: "default"
+    depends_on:
+      - mifos-app
+    mem_limit: 512M
+
+  mifos-office:
+    image: openmf/web-app:1.14@sha256:948255251a83c345f668241bf301fd8952cc8cc98dbceae3d2c1fa6171e12a61
+    restart: always
+    environment:
+      FINERACT_API_URLS: "https://${PUBLIC_URL}:8443"
+      FINERACT_API_URL: "https://${PUBLIC_URL}:8443"
+      FINERACT_API_PROVIDER: "/fineract-provider/api"
+      FINERACT_API_VERSION: "/v1"
+      FINERACT_API_ACTUATOR: "/fineract-provider"
+      FINERACT_PLATFORM_TENANT_IDENTIFIER: "default"
+      FINERACT_PLATFORM_TENANTS_IDENTIFIER: "default"
+      MIFOS_DEFAULT_LANGUAGE: "fr-FR"
+      MIFOS_SUPPORTED_LANGUAGES: "fr-FR,en-US,es-CL,pt-PT,de-DE"
+    depends_on:
+      - mifos-app
+    mem_limit: 512M
+
+  proxy:
+    image: nginx:alpine@sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./config/nginx/server.crt:/etc/nginx/conf.d/cert.crt
+      - ./config/nginx/server.key:/etc/nginx/conf.d/cert.key
+      - ./config/nginx/default.conf:/etc/nginx/conf.d/default.conf
+    depends_on:
+      mifos-app:
+        condition: service_started
+    restart: always
+    mem_limit: 128M

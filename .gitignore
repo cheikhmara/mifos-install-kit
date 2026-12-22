@@ -1,0 +1,5 @@
+.env
+*.key
+*.crt
+*.tar.gz
+config/nginx/server.*

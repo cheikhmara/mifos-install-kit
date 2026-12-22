@@ -1,0 +1,16 @@
+# versions.lock — Versions exactes relevées sur le serveur source
+# (hermes-contaba.atlantic-tec.net, 21 décembre 2026 — épinglage par digest)
+# Moteur : Docker Engine 29.8.2 / Docker Compose v5.6.0 / Ubuntu 24.04 LTS
+
+mifos-app            apache/fineract:latest@sha256:d5c512cfc6fe79e02e3a2ecce485a6a4c8ddf8fcebe4bbe4f43f750306764cb9      # Apache Fineract 1.16.0-SNAPSHOT (Spring Boot 4.1.0, Java 25.0.4.1)
+mifos-db             postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea          # PostgreSQL 16.15 (alpine)
+mifos-web            openmf/web-app:master@sha256:a4e8c9c739e216ad4e1ebbe2d4c97478028465cfa6a32722647279c7c4b5450d       # Portail client (openMF/online-banking, branche master, rev 2a361e8a)
+mifos-office         openmf/web-app:1.14@sha256:948255251a83c345f668241bf301fd8952cc8cc98dbceae3d2c1fa6171e12a61         # Back-office Mifos X v1.14
+keycloak             quay.io/keycloak/keycloak:latest@sha256:b0f60d489d51c5d113390bdf5461d4c06e6051be026c05549f2e1e10ec352bcc  # Keycloak 26.8.0
+proxy                nginx:alpine@sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2                # nginx 1.31.6 (alpine)
+prometheus           prom/prometheus:latest@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e      # Prometheus 3.15.0
+grafana              grafana/grafana:latest@sha256:b28bae15e219c998fb0e0424ed724930cc61b1f61fb404d47c862f9a23f9e572      # Grafana 13.2.3
+postgres-exporter    prometheuscommunity/postgres-exporter:latest@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7  # postgres_exporter 0.21.1
+nginx-exporter       nginx/nginx-prometheus-exporter:latest@sha256:a29a3292b9b539cdc21fae4d7d143fa337341e5891fd619c328086850b85cfbc  # nginx-prometheus-exporter 1.5.4
+loki                 grafana/loki:latest@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e         # Loki 3.7.11
+promtail             grafana/promtail:latest@sha256:6cfa64ec432b24a912d640e2edb940eeae2666f61861a66c121d763dd7241381     # Promtail 3.6.8
