@@ -34,7 +34,9 @@ docker compose exec -T prometheus wget -qO- "http://localhost:9090/api/v1/target
   && echo "✓ cibles Prometheus (fineract/postgres/nginx) : up" || echo "⚠ vérifier les cibles Prometheus (peut nécessiter quelques minutes après Fineract)"
 
 echo; echo "=== Versions déployées ==="
-docker image inspect apache/fineract:latest --format 'Fineract        {{index .RepoDigests 0}}' | cut -c1-90
+# L'image est tirée par digest : passer par le conteneur, pas par le tag :latest
+IMG=$(docker compose ps -q mifos-app | xargs docker inspect --format '{{.Image}}' 2>/dev/null)
+docker image inspect "$IMG" --format 'Fineract (digest) {{.RepoDigests}}' | cut -c1-110
 docker compose exec -T mifos-app sh -c 'ls /app/libs | grep fineract-core' 2>/dev/null | sed 's/^/Fineract core: /'
 docker compose exec -T mifos-db psql -U root -tAc 'select version()' 2>/dev/null | head -1 | sed 's/^/PostgreSQL    : /'
 docker compose exec -T keycloak /opt/keycloak/bin/kc.sh --version 2>/dev/null | head -1 | sed 's/^/Keycloak      : /'
